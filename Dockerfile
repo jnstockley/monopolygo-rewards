@@ -21,8 +21,9 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 COPY --from=build /app/.venv /app/.venv
 # X11 package scripts need update-rc.d, omitted from the hardened base.
+# Playwright's bundled Node needs libatomic before it can install Chromium.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends tzdata init-system-helpers passwd \
+    && apt-get install -y --no-install-recommends tzdata init-system-helpers libatomic1 passwd \
     && /app/.venv/bin/python -m playwright install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 rewards \
