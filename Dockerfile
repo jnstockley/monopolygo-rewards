@@ -1,4 +1,4 @@
-FROM dhi.io/python:3.15.2-dev AS build
+FROM dhi.io/python:3.15.3-dev AS build
 ARG VERSION=0.1.0
 COPY --from=dhi.io/uv:0 /uv /uvx /bin/
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
@@ -9,7 +9,7 @@ RUN uv version --frozen "${VERSION}" \
     && uv sync --frozen --no-cache --no-dev --no-editable
 
 # Chromium's OS dependencies require the package manager in the dev variant.
-FROM dhi.io/python:3.15.2-dev AS runtime
+FROM dhi.io/python:3.15.3-dev AS runtime
 USER root
 ARG VERSION=0.1.0
 LABEL org.opencontainers.image.title="monopolygo-rewards" \
