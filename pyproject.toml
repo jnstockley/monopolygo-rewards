@@ -9,8 +9,8 @@ description = "Single-account MONOPOLY GO free daily rewards worker"
 readme = "README.md"
 requires-python = ">=3.15,<3.16"
 dependencies = [
-    "apprise==2.2.0",
-    "playwright==1.64.1",
+    "apprise==2.4.0",
+    "playwright==1.66.1",
     "python-dotenv==1.2.4",
 ]
 
