@@ -313,7 +313,7 @@ jobs:
             org.opencontainers.image.base.name=${{ env.BASE_IMAGE }}
 
       - name: Step 13 - Update Docker Description and README
-        uses: peter-evans/dockerhub-description@v5.0.0
+        uses: peter-evans/dockerhub-description@v5.0.1
         if: github.event_name == 'release'
         with:
           username: ${{ env.DOCKER_USERNAME }}
