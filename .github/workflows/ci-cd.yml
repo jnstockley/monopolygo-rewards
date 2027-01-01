@@ -33,7 +33,7 @@ jobs:
     secrets:
       codecov-token: ${{ secrets.CODECOV_TOKEN }}
       test-secret-env: >-
-        ${{ format('{{"API_KEY":{0}}}', toJSON(secrets.API_KEY)) }}
+        ${{ format('{{"API_KEY":{0}}}', toJSON(secrets.API_KEY || '')) }}
 
   pypi-publish:
     needs: ci
