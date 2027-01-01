@@ -16,139 +16,99 @@ on:
       - uv.lock
       - .github/workflows/**.yml
 
+permissions:
+  contents: read
+
 jobs:
-  lint:
-    name: Lint
-    runs-on: ubuntu-latest
-    steps:
-      - name: Step 1 - Checkout
-        uses: actions/checkout@v7
-
-      - name: Step 2 - Setup Python
-
-        uses: actions/setup-python@v7
-        with:
-          check-latest: true
-
-      - name: Step 3 - Install uv
-        uses: astral-sh/setup-uv@v10.4.2
-
-      - name: Step 4 - Install External Linters
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y yamllint shellcheck shfmt
-
-      - name: Step 5 - Install Packages
-        run: uv sync --frozen
-
-      - name: Step 6 - Run Linters
-        run: ./scripts/lint.sh
-
-  test:
-    name: Test
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Step 1 - Checkout
-        uses: actions/checkout@v7
-
-      - name: Step 2 - Setup Python
-        uses: actions/setup-python@v7
-        with:
-          check-latest: true
-
-      - name: Step 3 - Install uv
-        uses: astral-sh/setup-uv@v10.4.2
-
-      - name: Step 4 - Install Packages
-        run: uv sync --frozen
-
-      - name: Step 5 - Run Tests
-        run: |
-          export API_KEY=${{ secrets.API_KEY }}
-          export DATABASE_URL=sqlite:///test.db
-          export PYTHONPATH=src/:$PYTHONPATH
-          mkdir -p logs/
-          uv run pytest --cov src --cov-branch --cov-report=xml --junitxml=junit.xml -o junit_family=legacy
-      - name: Step 6 - Upload coverage reports to Codecov
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
+  ci:
+    # yamllint disable-line rule:line-length
+    uses: jnstockley/devops/.github/workflows/ci-cd.yml@8954a1b56fe8a44a8b78ed2079450dc499f54659
+    with:
+      lint-command: ./scripts/lint.sh
+      test-command: |
+        export DATABASE_URL=sqlite:///test.db
+        uv run pytest --cov=src --cov-branch --cov-report=xml \
+          --junitxml=junit.xml -o junit_family=legacy
+      build-docker: false
+    secrets:
+      codecov-token: ${{ secrets.CODECOV_TOKEN }}
+      test-api-key: ${{ secrets.API_KEY }}
 
   pypi-publish:
-    if: github.event_name == 'release' || github.ref_name == 'main'
-    needs:
-      - lint
-      - test
+    needs: ci
     name: Publish to PyPI
+    if: >-
+      needs.ci.outputs.python-artifact-id != '' &&
+      ((github.event_name == 'release' && github.event.action == 'published') ||
+       (github.event_name == 'push' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     environment: pypi
+    concurrency:
+      group: pypi-publish-${{ github.event.release.tag_name || github.run_id }}
     permissions:
       id-token: write
     steps:
-      - name: Step 1 -Check out the repo
-        uses: actions/checkout@v7
-
-      - name: Step 2 - Setup Python
-        uses: actions/setup-python@v7
+      - name: Download built distributions
+        # v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          check-latest: true
-
-      - name: Step 3 - Install uv
-        uses: astral-sh/setup-uv@v10.4.2
-
-      - name: Step 4 - Install Packages
-        run: uv sync --frozen
-
-      - name: Step 5 - Create version tag
-        if: github.event_name == 'release'
-        run: echo "VERSION=$(echo ${{ github.event.release.tag_name }} | sed 's/^v//')" >> "$GITHUB_ENV"
-
-      - name: Step 5 - Create testing version tag for main branch
-        if: github.ref_name == 'main'
-        run: echo "VERSION=$(date +'%Y%m%d%H%M%S').dev" >> "$GITHUB_ENV"
-
-      - name: Step 6 - Get repository description
-        id: get-repo-description
-        uses: actions/github-script@v9
-        with:
-          script: |
-            const repo = await github.rest.repos.get({
-              owner: context.repo.owner,
-              repo: context.repo.repo
-            });
-            return repo.data.description;
-          result-encoding: string
-
-      - name: Step 7 - Update version in pyproject.toml
+          artifact-ids: ${{ needs.ci.outputs.python-artifact-id }}
+          path: dist/
+          digest-mismatch: error
+      - name: Check which distributions PyPI already has
+        id: files
         run: |
-          # Replace version in pyproject.toml with the release tag (without 'v' prefix if present)
-          VERSION=${{ env.VERSION }}
-          DESCRIPTION="${{ steps.get-repo-description.outputs.result }}"
-          REPO_URL="https://github.com/${{ github.repository }}"
-          REPO_GIT_URL="https://github.com/${{ github.repository }}.git"
-          ISSUES_URL="https://github.com/${{ github.repository }}/issues"
-          AUTHOR_NAME="${{ github.actor }}"
-          AUTHOR_EMAIL="${{ github.actor }}@users.noreply.github.com"
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from email.parser import BytesParser
+          from pathlib import Path
+          from urllib.error import HTTPError
+          from urllib.parse import quote
+          from urllib.request import urlopen
+          from zipfile import ZipFile
 
-          sed -i "s/^version = \".*\"/version = \"$VERSION\"/" pyproject.toml
-          sed -i "s/^description = \".*\"/description = \"$DESCRIPTION\"/" pyproject.toml
-          sed -i "s|^Homepage = \".*\"|Homepage = \"$REPO_URL\"|" pyproject.toml
-          sed -i "s|^Repository = \".*\"|Repository = \"$REPO_GIT_URL\"|" pyproject.toml
-          sed -i "s|^Issues = \".*\"|Issues = \"$ISSUES_URL\"|" pyproject.toml
-          sed -i "s/{ name = \"[^\"]*\", email = \"[^\"]*\"/{ name = \"$AUTHOR_NAME\", email = \"$AUTHOR_EMAIL\"/" pyproject.toml
+          dist = Path("dist")
+          wheel, = dist.glob("*.whl")
+          sdist, = dist.glob("*.tar.gz")
+          with ZipFile(wheel) as archive:
+              metadata, = (name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
+              package = BytesParser().parsebytes(archive.read(metadata))
+          name = quote(package["Name"], safe="")
+          version = quote(package["Version"], safe="")
+          try:
+              with urlopen(f"https://pypi.org/pypi/{name}/{version}/json", timeout=30) as response:
+                  published = {file["filename"]: file["digests"]["sha256"] for file in json.load(response)["urls"]}
+          except HTTPError as error:
+              if error.code != 404:
+                  raise
+              published = {}
 
-      - name: Step 8 - Build package
-        run: uv build
+          pending = []
+          for file in (wheel, sdist):
+              if file.name not in published:
+                  pending.append(file)
+                  continue
+              with file.open("rb") as distribution:
+                  digest = hashlib.file_digest(distribution, "sha256").hexdigest()
+              if published[file.name] != digest:
+                  raise SystemExit(f"PyPI already has {file.name} with a different SHA-256.")
+              file.unlink()
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"publish={'true' if pending else 'false'}", file=output)
+          PY
+      - name: Publish to PyPI
+        if: steps.files.outputs.publish == 'true'
+        # release/v1
+        # yamllint disable-line rule:line-length
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
 
-      - name: Step 9 - Publish package distributions to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
 
   deploy_docker_image:
     if: github.event_name == 'release' || github.ref_name == 'main'
     needs:
-      - lint
-      - test
+      - ci
     name: Deploy Docker Image
     runs-on: ubuntu-latest
     environment: docker
@@ -273,10 +233,8 @@ jobs:
           echo "BASE_IMAGE=$BASE_IMAGE" >> $GITHUB_ENV
 
       - name: Step 12 - Build and push Docker images
-        uses: docker/build-push-action@v7
+        uses: jnstockley/devops/.github/actions/build-docker-image@8954a1b56fe8a44a8b78ed2079450dc499f54659
         with:
-          context: .
-          platforms: linux/amd64,linux/arm64
           build-args:
             VERSION=${{ env.VERSION }}
           push: true
