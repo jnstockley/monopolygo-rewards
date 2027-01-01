@@ -22,17 +22,18 @@ permissions:
 jobs:
   ci:
     # yamllint disable-line rule:line-length
-    uses: jnstockley/devops/.github/workflows/ci-cd.yml@8954a1b56fe8a44a8b78ed2079450dc499f54659
+    uses: jnstockley/devops/.github/workflows/ci-cd.yml@3d70ae3a7da8c48041fe99fd838d03bc061604b4
     with:
       lint-command: ./scripts/lint.sh
-      test-command: |
-        export DATABASE_URL=sqlite:///test.db
-        uv run pytest --cov=src --cov-branch --cov-report=xml \
-          --junitxml=junit.xml -o junit_family=legacy
+      test-env: '{"DATABASE_URL":"sqlite:///test.db"}'
+      test-command: >-
+        uv run pytest --cov=src --cov-branch --cov-report=xml
+        --junitxml=junit.xml -o junit_family=legacy
       build-docker: false
     secrets:
       codecov-token: ${{ secrets.CODECOV_TOKEN }}
-      test-api-key: ${{ secrets.API_KEY }}
+      test-secret-env: >-
+        ${{ format('{{"API_KEY":{0}}}', toJSON(secrets.API_KEY)) }}
 
   pypi-publish:
     needs: ci
